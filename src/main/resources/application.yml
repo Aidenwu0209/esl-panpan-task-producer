@@ -1,0 +1,42 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: esl-panpan-task-producer
+  jackson:
+    default-property-inclusion: non_null
+  datasource:
+    url: jdbc:mysql://localhost:3306/esl_panpan_task?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: panpan
+    password: panpan
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          time_zone: UTC
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: panpan
+    password: panpan
+
+app:
+  rabbit:
+    command-exchange: esl.command.exchange
+    command-queue: panpan.command.queue
+    command-routing-key: panpan.command
+    dead-exchange: esl.dead.exchange
+    dead-queue: panpan.dead.queue
+
+logging:
+  level:
+    org.hibernate.SQL: warn

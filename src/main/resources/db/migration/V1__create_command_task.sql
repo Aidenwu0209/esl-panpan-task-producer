@@ -1,0 +1,20 @@
+CREATE TABLE command_task (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    task_uuid CHAR(36) NOT NULL,
+    message_type VARCHAR(64) NOT NULL,
+    brand VARCHAR(32) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    payload_json JSON NOT NULL,
+    error_message TEXT NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    queued_at TIMESTAMP(6) NULL,
+    last_retried_at TIMESTAMP(6) NULL,
+    version BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_command_task_task_uuid UNIQUE (task_uuid),
+    INDEX idx_command_task_status (status),
+    INDEX idx_command_task_message_type (message_type),
+    INDEX idx_command_task_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

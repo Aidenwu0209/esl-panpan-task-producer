@@ -1,0 +1,123 @@
+package com.aidenwu.eslpanpan.taskproducer.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.aidenwu.eslpanpan.taskproducer.api.dto.ApTimeSyncRequest;
+import com.aidenwu.eslpanpan.taskproducer.domain.CommandTask;
+import com.aidenwu.eslpanpan.taskproducer.domain.TaskMessageType;
+import com.aidenwu.eslpanpan.taskproducer.domain.TaskStatus;
+import com.aidenwu.eslpanpan.taskproducer.exception.InvalidTaskRetryStateException;
+import com.aidenwu.eslpanpan.taskproducer.publisher.CommandTaskPublisher;
+import com.aidenwu.eslpanpan.taskproducer.repository.CommandTaskRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.amqp.AmqpException;
+
+@ExtendWith(MockitoExtension.class)
+class CommandTaskServiceTest {
+
+    @Mock
+    private CommandTaskRepository commandTaskRepository;
+
+    @Mock
+    private CommandTaskPublisher commandTaskPublisher;
+
+    private CommandTaskService commandTaskService;
+
+    @BeforeEach
+    void setUp() {
+        commandTaskService = new CommandTaskService(
+                commandTaskRepository,
+                commandTaskPublisher,
+                new ObjectMapper()
+        );
+    }
+
+    @Test
+    void createTaskMarksFailedWhenRabbitPublishFails() {
+        UUID taskUuid = UUID.randomUUID();
+        ApTimeSyncRequest request = new ApTimeSyncRequest(taskUuid, "ESLAP00000008");
+        when(commandTaskRepository.findByTaskUuid(taskUuid)).thenReturn(Optional.empty());
+        when(commandTaskRepository.saveAndFlush(any(CommandTask.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        doThrow(new AmqpException("broker is unavailable")).when(commandTaskPublisher).publish(any());
+
+        CommandTask task = commandTaskService.createTask(TaskMessageType.AP_TIME_SYNC, taskUuid, request);
+
+        assertThat(task.getStatus()).isEqualTo(TaskStatus.FAILED);
+        assertThat(task.getErrorMessage()).isEqualTo("broker is unavailable");
+        assertThat(task.getPayloadJson()).contains("\"messageType\":\"AP_TIME_SYNC\"");
+        assertThat(task.getPayloadJson()).contains("\"brand\":\"PANPAN\"");
+    }
+
+    @Test
+    void createTaskReturnsExistingTaskWithoutPublishingAgain() {
+        UUID taskUuid = UUID.randomUUID();
+        CommandTask existing = new CommandTask(
+                taskUuid,
+                TaskMessageType.AP_TIME_SYNC,
+                "PANPAN",
+                "{\"taskUuid\":\"" + taskUuid + "\",\"messageType\":\"AP_TIME_SYNC\",\"brand\":\"PANPAN\"}"
+        );
+        existing.markQueued();
+        when(commandTaskRepository.findByTaskUuid(taskUuid)).thenReturn(Optional.of(existing));
+
+        CommandTask task = commandTaskService.createTask(
+                TaskMessageType.AP_TIME_SYNC,
+                taskUuid,
+                new ApTimeSyncRequest(taskUuid, "ESLAP00000008")
+        );
+
+        assertThat(task).isSameAs(existing);
+        verify(commandTaskRepository, never()).saveAndFlush(any());
+        verify(commandTaskPublisher, never()).publish(any());
+    }
+
+    @Test
+    void retryRepublishesFailedTaskAndMarksQueued() {
+        UUID taskUuid = UUID.randomUUID();
+        CommandTask failedTask = new CommandTask(
+                taskUuid,
+                TaskMessageType.AP_TIME_SYNC,
+                "PANPAN",
+                "{\"taskUuid\":\"" + taskUuid + "\",\"apCode\":\"ESLAP00000008\",\"messageType\":\"AP_TIME_SYNC\",\"brand\":\"PANPAN\"}"
+        );
+        failedTask.markFailed("previous failure");
+        when(commandTaskRepository.findByTaskUuid(taskUuid)).thenReturn(Optional.of(failedTask));
+
+        CommandTask retried = commandTaskService.retry(taskUuid);
+
+        assertThat(retried.getStatus()).isEqualTo(TaskStatus.QUEUED);
+        assertThat(retried.getRetryCount()).isEqualTo(1);
+        assertThat(retried.getErrorMessage()).isNull();
+        verify(commandTaskPublisher).publish(any());
+    }
+
+    @Test
+    void retryRejectsNonFailedTask() {
+        UUID taskUuid = UUID.randomUUID();
+        CommandTask queuedTask = new CommandTask(
+                taskUuid,
+                TaskMessageType.AP_TIME_SYNC,
+                "PANPAN",
+                "{\"taskUuid\":\"" + taskUuid + "\",\"messageType\":\"AP_TIME_SYNC\",\"brand\":\"PANPAN\"}"
+        );
+        queuedTask.markQueued();
+        when(commandTaskRepository.findByTaskUuid(taskUuid)).thenReturn(Optional.of(queuedTask));
+
+        assertThatThrownBy(() -> commandTaskService.retry(taskUuid))
+                .isInstanceOf(InvalidTaskRetryStateException.class);
+        verify(commandTaskPublisher, never()).publish(any());
+    }
+}

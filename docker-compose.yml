@@ -1,0 +1,37 @@
+services:
+  mysql:
+    image: mysql:8.0.36
+    container_name: esl-panpan-task-producer-mysql
+    environment:
+      MYSQL_DATABASE: esl_panpan_task
+      MYSQL_USER: panpan
+      MYSQL_PASSWORD: panpan
+      MYSQL_ROOT_PASSWORD: root
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: esl-panpan-task-producer-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: panpan
+      RABBITMQ_DEFAULT_PASS: panpan
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql-data:

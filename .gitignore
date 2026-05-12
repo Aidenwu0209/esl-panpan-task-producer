@@ -1,0 +1,8 @@
+.DS_Store
+target/
+.idea/
+*.iml
+.mvn/apache-maven-*/
+.mvn/*.tar.gz
+logs/
+*.log
