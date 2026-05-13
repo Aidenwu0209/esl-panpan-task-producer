@@ -34,7 +34,7 @@
 | command exchange | `esl.command.exchange` |
 | command queue | `panpan.command.queue` |
 | routing key | `panpan.command` |
-| dead exchange | `esl.dead.exchange` |
+| dead exchange | `esl.dead.exchange` (`fanout`) |
 | dead queue | `panpan.dead.queue` |
 
 `panpan.command.queue` 配置了死信交换机 `esl.dead.exchange`。

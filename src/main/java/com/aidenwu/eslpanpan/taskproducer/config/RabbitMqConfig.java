@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.DirectExchange;
+import org.springframework.amqp.core.ExchangeBuilder;
+import org.springframework.amqp.core.FanoutExchange;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -23,8 +25,8 @@ public class RabbitMqConfig {
     }
 
     @Bean
-    DirectExchange deadExchange(RabbitMqProperties properties) {
-        return new DirectExchange(properties.deadExchange(), true, false);
+    FanoutExchange deadExchange(RabbitMqProperties properties) {
+        return ExchangeBuilder.fanoutExchange(properties.deadExchange()).durable(true).build();
     }
 
     @Bean
@@ -45,8 +47,8 @@ public class RabbitMqConfig {
     }
 
     @Bean
-    Binding deadBinding(Queue deadQueue, DirectExchange deadExchange, RabbitMqProperties properties) {
-        return BindingBuilder.bind(deadQueue).to(deadExchange).with(properties.commandRoutingKey());
+    Binding deadBinding(Queue deadQueue, FanoutExchange deadExchange) {
+        return BindingBuilder.bind(deadQueue).to(deadExchange);
     }
 
     @Bean
