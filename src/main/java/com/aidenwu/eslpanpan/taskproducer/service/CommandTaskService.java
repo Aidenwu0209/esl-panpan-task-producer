@@ -1,15 +1,19 @@
 package com.aidenwu.eslpanpan.taskproducer.service;
 
 import com.aidenwu.eslpanpan.taskproducer.domain.CommandTask;
+import com.aidenwu.eslpanpan.taskproducer.domain.CommandTaskEvent;
 import com.aidenwu.eslpanpan.taskproducer.domain.TaskMessageType;
 import com.aidenwu.eslpanpan.taskproducer.domain.TaskStatus;
 import com.aidenwu.eslpanpan.taskproducer.exception.InvalidTaskRetryStateException;
 import com.aidenwu.eslpanpan.taskproducer.exception.TaskNotFoundException;
 import com.aidenwu.eslpanpan.taskproducer.publisher.CommandTaskPublisher;
+import com.aidenwu.eslpanpan.taskproducer.repository.CommandTaskEventRepository;
 import com.aidenwu.eslpanpan.taskproducer.repository.CommandTaskRepository;
+import com.aidenwu.eslpanpan.taskproducer.status.TaskStatusEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -26,6 +30,7 @@ public class CommandTaskService {
 
     private final CommandTaskRepository commandTaskRepository;
     private final CommandTaskPublisher commandTaskPublisher;
+    private final CommandTaskEventRepository commandTaskEventRepository;
     private final ObjectMapper objectMapper;
 
     @Transactional
@@ -63,6 +68,27 @@ public class CommandTaskService {
         task.markRetryAttempt();
         dispatch(task);
         return task;
+    }
+
+    @Transactional
+    public Optional<CommandTask> applyStatusEvent(TaskStatusEvent event) {
+        if (event.eventId() != null && commandTaskEventRepository.existsByEventId(event.eventId())) {
+            return commandTaskRepository.findByTaskUuid(event.taskUuid());
+        }
+        return commandTaskRepository.findByTaskUuid(event.taskUuid())
+                .map(task -> {
+                    TaskStatus from = task.getStatus();
+                    boolean applied = task.applyExternalStatus(
+                            event.status(),
+                            event.occurredAt(),
+                            event.stage(),
+                            event.topic(),
+                            event.message(),
+                            event.errorMessage()
+                    );
+                    commandTaskEventRepository.save(CommandTaskEvent.from(event, from, task.getStatus(), applied));
+                    return task;
+                });
     }
 
     private CommandTask createAndDispatch(TaskMessageType messageType, UUID taskUuid, Object request) {

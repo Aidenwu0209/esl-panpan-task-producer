@@ -19,7 +19,16 @@ public record TaskResponse(
         Instant createdAt,
         Instant updatedAt,
         Instant queuedAt,
-        Instant lastRetriedAt
+        Instant publishedAt,
+        Instant apAckedAt,
+        Instant eslReportedAt,
+        Instant failedAt,
+        Instant timeoutAt,
+        Instant lastRetriedAt,
+        Instant lastStatusEventAt,
+        String lastStatusStage,
+        String lastStatusTopic,
+        String lastStatusMessage
 ) {
 
     public static TaskResponse from(CommandTask task, ObjectMapper objectMapper) {
@@ -34,7 +43,16 @@ public record TaskResponse(
                 task.getCreatedAt(),
                 task.getUpdatedAt(),
                 task.getQueuedAt(),
-                task.getLastRetriedAt()
+                task.getPublishedAt(),
+                task.getApAckedAt(),
+                task.getEslReportedAt(),
+                task.getFailedAt(),
+                task.getTimeoutAt(),
+                task.getLastRetriedAt(),
+                task.getLastStatusEventAt(),
+                task.getLastStatusStage(),
+                task.getLastStatusTopic(),
+                task.getLastStatusMessage()
         );
     }
 

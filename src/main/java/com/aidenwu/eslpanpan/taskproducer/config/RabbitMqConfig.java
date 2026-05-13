@@ -25,6 +25,11 @@ public class RabbitMqConfig {
     }
 
     @Bean
+    DirectExchange taskStatusExchange(RabbitMqProperties properties) {
+        return new DirectExchange(properties.taskStatusExchange(), true, false);
+    }
+
+    @Bean
     FanoutExchange deadExchange(RabbitMqProperties properties) {
         return ExchangeBuilder.fanoutExchange(properties.deadExchange()).durable(true).build();
     }
@@ -37,6 +42,13 @@ public class RabbitMqConfig {
     }
 
     @Bean
+    Queue taskStatusQueue(RabbitMqProperties properties) {
+        return QueueBuilder.durable(properties.taskStatusQueue())
+                .deadLetterExchange(properties.deadExchange())
+                .build();
+    }
+
+    @Bean
     Queue deadQueue(RabbitMqProperties properties) {
         return QueueBuilder.durable(properties.deadQueue()).build();
     }
@@ -44,6 +56,11 @@ public class RabbitMqConfig {
     @Bean
     Binding commandBinding(Queue commandQueue, DirectExchange commandExchange, RabbitMqProperties properties) {
         return BindingBuilder.bind(commandQueue).to(commandExchange).with(properties.commandRoutingKey());
+    }
+
+    @Bean
+    Binding taskStatusBinding(Queue taskStatusQueue, DirectExchange taskStatusExchange, RabbitMqProperties properties) {
+        return BindingBuilder.bind(taskStatusQueue).to(taskStatusExchange).with(properties.taskStatusRoutingKey());
     }
 
     @Bean

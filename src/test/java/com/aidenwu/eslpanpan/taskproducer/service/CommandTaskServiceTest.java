@@ -14,8 +14,11 @@ import com.aidenwu.eslpanpan.taskproducer.domain.TaskMessageType;
 import com.aidenwu.eslpanpan.taskproducer.domain.TaskStatus;
 import com.aidenwu.eslpanpan.taskproducer.exception.InvalidTaskRetryStateException;
 import com.aidenwu.eslpanpan.taskproducer.publisher.CommandTaskPublisher;
+import com.aidenwu.eslpanpan.taskproducer.repository.CommandTaskEventRepository;
 import com.aidenwu.eslpanpan.taskproducer.repository.CommandTaskRepository;
+import com.aidenwu.eslpanpan.taskproducer.status.TaskStatusEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +37,9 @@ class CommandTaskServiceTest {
     @Mock
     private CommandTaskPublisher commandTaskPublisher;
 
+    @Mock
+    private CommandTaskEventRepository commandTaskEventRepository;
+
     private CommandTaskService commandTaskService;
 
     @BeforeEach
@@ -41,6 +47,7 @@ class CommandTaskServiceTest {
         commandTaskService = new CommandTaskService(
                 commandTaskRepository,
                 commandTaskPublisher,
+                commandTaskEventRepository,
                 new ObjectMapper()
         );
     }
@@ -119,5 +126,56 @@ class CommandTaskServiceTest {
         assertThatThrownBy(() -> commandTaskService.retry(taskUuid))
                 .isInstanceOf(InvalidTaskRetryStateException.class);
         verify(commandTaskPublisher, never()).publish(any());
+    }
+
+    @Test
+    void applyStatusEventAdvancesTaskAndIgnoresOlderStatus() {
+        UUID taskUuid = UUID.randomUUID();
+        CommandTask task = new CommandTask(
+                taskUuid,
+                TaskMessageType.TAG_UPDATE,
+                "PANPAN",
+                "{\"taskUuid\":\"" + taskUuid + "\",\"messageType\":\"TAG_UPDATE\",\"brand\":\"PANPAN\"}"
+        );
+        task.markQueued();
+        when(commandTaskRepository.findByTaskUuid(taskUuid)).thenReturn(Optional.of(task));
+
+        commandTaskService.applyStatusEvent(new TaskStatusEvent(
+                UUID.randomUUID(),
+                taskUuid,
+                TaskMessageType.TAG_UPDATE,
+                TaskStatus.PUBLISHED,
+                "MQTT_PUBLISHED",
+                "protocol-consumer",
+                Instant.parse("2026-05-13T06:00:00Z"),
+                "ESLAP00000008",
+                "6597069770841",
+                39138L,
+                "esl/server/data/ZH01",
+                "MQTT publish succeeded",
+                null
+        ));
+
+        assertThat(task.getStatus()).isEqualTo(TaskStatus.PUBLISHED);
+        assertThat(task.getPublishedAt()).isEqualTo(Instant.parse("2026-05-13T06:00:00Z"));
+        assertThat(task.getLastStatusStage()).isEqualTo("MQTT_PUBLISHED");
+
+        commandTaskService.applyStatusEvent(new TaskStatusEvent(
+                UUID.randomUUID(),
+                taskUuid,
+                TaskMessageType.TAG_UPDATE,
+                TaskStatus.QUEUED,
+                "CONSUMED",
+                "protocol-consumer",
+                Instant.parse("2026-05-13T05:59:59Z"),
+                "ESLAP00000008",
+                "6597069770841",
+                39138L,
+                null,
+                "Late consumed event",
+                null
+        ));
+
+        assertThat(task.getStatus()).isEqualTo(TaskStatus.PUBLISHED);
     }
 }

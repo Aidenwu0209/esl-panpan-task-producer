@@ -53,6 +53,7 @@ class CommandTaskControllerIntegrationTest extends AbstractContainerTest {
     void clean() {
         commandTaskRepository.deleteAll();
         rabbitAdmin.purgeQueue(rabbitMqProperties.commandQueue(), true);
+        rabbitAdmin.purgeQueue(rabbitMqProperties.taskStatusQueue(), true);
         rabbitAdmin.purgeQueue(rabbitMqProperties.deadQueue(), true);
     }
 
