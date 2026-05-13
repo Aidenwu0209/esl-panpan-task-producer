@@ -1,83 +1,128 @@
-# 攀攀电子价签 MVP 任务生产者
+# ESL PanPan Task Producer
 
-这个服务只实现《第一版 MVP 的生产者与消费者设计.md》中的生产者职责：
+`esl-panpan-task-producer` 是攀攀电子价签 MVP 的任务生产者服务。它负责接收后台业务动作，生成统一任务消息，持久化任务状态，并把任务投递到 RabbitMQ。它是后台业务系统和协议消费者之间的边界服务。
 
-1. 接收业务动作。
-2. 生成统一任务消息。
-3. 写入 `command_task`。
-4. 投递 RabbitMQ。
-5. 提供任务查询和失败重试。
+本仓库适合独立运行、独立测试，也可以与以下仓库组成完整链路：
 
-明确不做 MQTT、EMQX、攀攀 Topic、攀攀 payload、AP ACK、ESL report/tag、`PanPanAdapter`、`PanPanWtagBuilder`。
+- `eink-label-template-admin`：业务后台、商品/AP/价签/模板管理、真实下发入口。
+- `eink-label-template-editor`：电子价签模板可视化编辑器。
+- `esl-panpan-protocol-consumer`：RabbitMQ 消费、攀攀 MQTT 协议转换、AP/ESL ACK 与 report 处理。
+
+## 职责边界
+
+本服务负责：
+
+- 提供业务任务创建 API。
+- 生成标准化 JSON 任务消息。
+- 写入 `command_task` 任务表。
+- 投递任务到 RabbitMQ 的 `panpan.command.queue`。
+- 消费 consumer 回传的状态事件，形成状态闭环。
+- 提供任务查询、分页筛选、失败/超时重试。
+- 定期把长期没有终态反馈的活跃任务标记为 `TIMEOUT`。
+
+本服务不负责：
+
+- MQTT 连接、topic 生成、攀攀 payload 生成。
+- AP ACK、ESL report、reqkey、密钥回复处理。
+- 模板编辑、商品管理、门店/AP/价签管理。
+- 真实硬件/AP 的协议适配细节。
+
+## 系统位置
+
+```mermaid
+flowchart LR
+  Admin["eink-label-template-admin\n后台业务系统"] -->|HTTP API| Producer["task-producer\n统一任务生产"]
+  Producer -->|RabbitMQ command| Consumer["protocol-consumer\n协议消费与 MQTT 下发"]
+  Consumer -->|MQTT| AP["AP / 网关"]
+  AP --> ESL["电子价签"]
+  ESL -->|MQTT report| Consumer
+  Consumer -->|RabbitMQ status event| Producer
+  Admin -->|查询任务状态| Producer
+```
 
 ## 技术栈
 
-- Java 17
-- Spring Boot 3.x
-- Maven
-- Spring Web
-- Spring AMQP
-- Spring Data JPA
-- MySQL 8
-- Flyway
-- Lombok
-- Jackson
-- Validation
-- JUnit 5
-- Testcontainers
-- Docker Compose
-
-## RabbitMQ 契约
-
-| 名称 | 值 |
+| 分类 | 技术 |
 | --- | --- |
-| command exchange | `esl.command.exchange` |
-| command queue | `panpan.command.queue` |
-| routing key | `panpan.command` |
-| dead exchange | `esl.dead.exchange` (`fanout`) |
-| dead queue | `panpan.dead.queue` |
+| Runtime | Java 17 |
+| Framework | Spring Boot 3.4.x |
+| Web/API | Spring MVC, Validation, Jackson |
+| MQ | Spring AMQP, RabbitMQ |
+| Database | MySQL 8, Spring Data JPA, Flyway |
+| Tests | JUnit 5, Spring Boot Test, Testcontainers |
+| Build | Maven Wrapper |
 
-`panpan.command.queue` 配置了死信交换机 `esl.dead.exchange`。
+## 快速启动
 
-## 本地启动
+### 四仓联合启动方式
 
-四仓联调优先复用 `esl-panpan-protocol-consumer` 的共享 RabbitMQ：
+四仓联调时，RabbitMQ 建议复用 `esl-panpan-protocol-consumer` 仓库的共享 RabbitMQ，默认 AMQP 端口为 `5673`。producer 自己只需要启动 MySQL。
 
 ```bash
+cd /path/to/esl-panpan-task-producer
 docker compose up -d mysql
 SERVER_PORT=18080 ./mvnw spring-boot:run
 ```
 
-只单独运行 producer 仓库时，可以启动本仓库 RabbitMQ，并把应用指回 `5672`：
+启动后 API 地址：
+
+```plain
+http://127.0.0.1:18080
+```
+
+### 单仓独立启动方式
+
+如果只运行 producer 本仓库，可以启动本仓库自己的 MySQL 和 RabbitMQ。此时本仓库 RabbitMQ 暴露在 `5672`，需要显式覆盖应用的 RabbitMQ 端口：
 
 ```bash
+cd /path/to/esl-panpan-task-producer
 docker compose up -d
 SPRING_RABBITMQ_PORT=5672 ./mvnw spring-boot:run
 ```
 
-如果本机没有 Maven，`./mvnw` 会下载项目本地 Maven 运行时。
+默认 API 地址：
 
-如果 `8080` 已被占用，可以临时指定端口：
-
-```bash
-SERVER_PORT=18080 ./mvnw spring-boot:run
+```plain
+http://127.0.0.1:8080
 ```
 
-服务默认地址：
+## 本地依赖
 
-- API: `http://localhost:8080`
-- RabbitMQ Management: `http://localhost:15673`，账号 `panpan`，密码 `panpan`
-- MySQL: `localhost:3306/esl_panpan_task`，账号 `panpan`，密码 `panpan`
+本仓库的 `docker-compose.yml` 提供：
 
-四仓本地联调时 producer 和 protocol-consumer 必须连同一个 RabbitMQ。默认 AMQP 端口为 `5673`，与
-`esl-panpan-protocol-consumer` 的共享 RabbitMQ 对齐；如果只启动本仓库 `docker compose` 里的 RabbitMQ，
-请显式指定：
+| 服务 | 宿主端口 | 账号 | 密码 | 用途 |
+| --- | --- | --- | --- | --- |
+| MySQL | `3306` | `panpan` | `panpan` | producer 任务库 `esl_panpan_task` |
+| RabbitMQ | `5672` | `panpan` | `panpan` | 单仓运行时的命令队列 |
+| RabbitMQ Management | `15672` | `panpan` | `panpan` | 单仓 RabbitMQ 管理台 |
 
-```bash
-SPRING_RABBITMQ_PORT=5672 ./mvnw spring-boot:run
-```
+四仓联调时常用共享依赖：
 
-常用覆盖项：
+| 依赖 | 推荐来源 | 端口 |
+| --- | --- | --- |
+| producer MySQL | 本仓库 `docker compose up -d mysql` | `3306` |
+| RabbitMQ | consumer 仓库 `docker compose up -d rabbitmq` | `5673` / `15673` |
+| consumer MySQL | consumer 仓库 `docker compose up -d mysql` | `3307` |
+| EMQX/MQTT | consumer 仓库 `docker compose up -d emqx` | `1883` / `18083` |
+
+## 配置项
+
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SERVER_PORT` | `8080` | HTTP API 端口，四仓联调推荐 `18080` |
+| `SPRING_DATASOURCE_URL` | `jdbc:mysql://localhost:3306/esl_panpan_task...` | producer 数据库 |
+| `SPRING_DATASOURCE_USERNAME` | `panpan` | 数据库用户名 |
+| `SPRING_DATASOURCE_PASSWORD` | `panpan` | 数据库密码 |
+| `SPRING_RABBITMQ_HOST` | `localhost` | RabbitMQ host |
+| `SPRING_RABBITMQ_PORT` | `5673` | RabbitMQ AMQP 端口，默认对齐 consumer 共享 RabbitMQ |
+| `SPRING_RABBITMQ_USERNAME` | `panpan` | RabbitMQ 用户名 |
+| `SPRING_RABBITMQ_PASSWORD` | `panpan` | RabbitMQ 密码 |
+| `app.task-reconciliation.enabled` | `true` | 是否启用 stale 任务对账 |
+| `app.task-reconciliation.stale-after` | `PT30M` | 活跃任务多久未更新后标记为超时 |
+| `app.task-reconciliation.scan-interval` | `60000` | 对账扫描间隔，毫秒 |
+| `app.task-reconciliation.batch-size` | `200` | 单次扫描最大处理数 |
+
+四仓联调示例：
 
 ```bash
 SPRING_DATASOURCE_URL='jdbc:mysql://localhost:3306/esl_panpan_task?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai' \
@@ -86,120 +131,150 @@ SERVER_PORT=18080 \
 ./mvnw spring-boot:run
 ```
 
+## RabbitMQ 契约
+
+| 用途 | exchange | queue | routing key |
+| --- | --- | --- | --- |
+| 生产者发出命令 | `esl.command.exchange` | `panpan.command.queue` | `panpan.command` |
+| consumer 回传状态 | `esl.task.status.exchange` | `panpan.producer.status.queue` | `panpan.task.status` |
+| 死信 | `esl.dead.exchange` | `panpan.dead.queue` | fanout / bound routing |
+
+producer 只发布 command，并消费 status event。MQTT 与设备协议由 consumer 负责。
+
+## REST API
+
+### 创建任务
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/panpan/ap/bind-shop` | AP 绑定门店 |
+| `POST` | `/api/panpan/ap/time-sync` | AP 时间同步 |
+| `POST` | `/api/panpan/templates/publish` | 模板发布 |
+| `POST` | `/api/panpan/fonts/publish` | 字体发布 |
+| `POST` | `/api/panpan/tags/update` | 电子价签商品更新 |
+
+### 查询与重试
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/tasks/{taskUuid}` | 查询单个任务 |
+| `GET` | `/api/tasks?status=QUEUED&messageType=TAG_UPDATE&page=0&size=20` | 分页筛选任务 |
+| `POST` | `/api/tasks/{taskUuid}/retry` | 重试 `FAILED` 或 `TIMEOUT` 任务 |
+
+## 示例：提交价签更新任务
+
+```bash
+TASK_UUID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+
+curl -X POST http://127.0.0.1:18080/api/panpan/tags/update \
+  -H 'Content-Type: application/json' \
+  -d "{
+    \"taskUuid\": \"${TASK_UUID}\",
+    \"shopCode\": \"ZH01\",
+    \"apCode\": \"ESLAP00000008\",
+    \"tagId\": \"6597069770841\",
+    \"templateName\": \"PRICEPROMO\",
+    \"screenCode\": \"06\",
+    \"modelDecimal\": 6,
+    \"forceRefresh\": 1,
+    \"product\": {
+      \"productName\": \"脉动 维生素饮料青柠口味 600ML\",
+      \"productCode\": \"6902538004045\",
+      \"price\": \"10.80\",
+      \"spec\": \"600ML\",
+      \"qrContent\": \"esl.wdyc.cn\",
+      \"promoPrice\": null
+    },
+    \"vendorTaskId\": 39138
+  }"
+```
+
+查询状态：
+
+```bash
+curl "http://127.0.0.1:18080/api/tasks/${TASK_UUID}"
+```
+
+## 状态模型
+
+| 状态 | 含义 |
+| --- | --- |
+| `CREATED` | 内部创建初始态 |
+| `QUEUED` | 已写入任务表并投递 RabbitMQ |
+| `PUBLISHED` | consumer 已转换并发布 MQTT |
+| `AP_ACKED` | AP 返回 ACK |
+| `ESL_REPORTED` | ESL report 表示价签有刷新/状态上报 |
+| `SUCCESS` | 预留成功终态 |
+| `FAILED` | 生产或投递失败 |
+| `TIMEOUT` | 超时未收到终态 |
+
+状态事件按进度单调推进。迟到的 `AP_ACK` 不会把已经进入 `ESL_REPORTED` 的任务回退。
+
+## 数据表
+
+| 表 | 说明 |
+| --- | --- |
+| `command_task` | producer 任务主表，保存 payload、状态、时间戳、最后一次状态事件 |
+| `command_task_event` | consumer 回传状态事件表，用于幂等、审计和排障 |
+| `flyway_schema_history` | Flyway migration 历史 |
+
 ## 测试
 
 ```bash
 ./mvnw clean test
 ```
 
-测试使用 Testcontainers 启动 MySQL 和 RabbitMQ，覆盖任务创建、幂等、RabbitMQ 投递、失败重试、Controller 和 Repository。
+测试使用 Testcontainers 启动 MySQL 和 RabbitMQ，覆盖：
 
-## REST API
+- 任务创建与幂等。
+- RabbitMQ 投递。
+- Controller 查询与重试。
+- consumer 状态回传。
+- 迟到 ACK 防回退。
+- stale 活跃任务超时对账。
 
-### AP 绑定门店
+## 常见问题
 
-```bash
-curl -X POST http://localhost:8080/api/panpan/ap/bind-shop \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "taskUuid": "903d5240-5770-49f3-acdd-43fa4f0034e5",
-    "apCode": "ESLAP00000008",
-    "shopCode": "ZH01",
-    "shopId": 1,
-    "shopNo": 1
-  }'
-```
+### producer 已经 `QUEUED`，consumer 没有消费
 
-### AP 时间同步
+优先检查 RabbitMQ 是否为同一套实例。四仓联调时 producer 应连接 `5673`，consumer 也连接 `5673`：
 
 ```bash
-curl -X POST http://localhost:8080/api/panpan/ap/time-sync \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "taskUuid": "11111111-1111-1111-1111-111111111111",
-    "apCode": "ESLAP00000008"
-  }'
+docker exec panpan-rabbitmq rabbitmqctl list_queues name messages consumers
 ```
 
-### 模板发布
+如果 producer 单仓运行，请显式设置：
 
 ```bash
-curl -X POST http://localhost:8080/api/panpan/templates/publish \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "taskUuid": "22222222-2222-2222-2222-222222222222",
-    "shopCode": "ZH01",
-    "templateName": "促销价签",
-    "screenCode": "05",
-    "fileName": "促销价签_05.json",
-    "fileMd5": "a9734007c15984557e4e0aa3db4d73c5",
-    "downloadUrl": "http://your-domain/api/res/templ/loadtemple",
-    "tenantId": "tenant-id"
-  }'
+SPRING_RABBITMQ_PORT=5672 ./mvnw spring-boot:run
 ```
 
-### 字体发布
+### producer 长时间停在 `QUEUED` 或 `PUBLISHED`
 
-```bash
-curl -X POST http://localhost:8080/api/panpan/fonts/publish \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "taskUuid": "33333333-3333-3333-3333-333333333333",
-    "shopCode": "ZH01",
-    "fontName": "AlibabaPuHuiTi-3-55-RegularL3.ttf",
-    "fontMd5": "479b3d25843937722d28962d87cbc5b4",
-    "downloadUrl": "http://your-domain/api/res/templ/loadfont"
-  }'
-```
+检查：
 
-### 价签更新
+- consumer 是否运行。
+- `panpan.command.queue` 是否有 consumer。
+- `panpan.producer.status.queue` 是否有 producer 消费者。
+- MQTT/AP/ESL 是否有 ACK/report 回来。
 
-```bash
-curl -X POST http://localhost:8080/api/panpan/tags/update \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "taskUuid": "3db4b81b-da87-4aa1-b8bb-ab2adf785558",
-    "shopCode": "ZH01",
-    "apCode": "ESLAP00000008",
-    "tagId": "6597069770841",
-    "templateName": "PRICEPROMO",
-    "screenCode": "06",
-    "modelDecimal": 6,
-    "forceRefresh": 1,
-    "product": {
-      "productName": "脉动 维生素饮料青柠口味 600ML",
-      "productCode": "6902538004045",
-      "price": "10.80",
-      "brand": "",
-      "spec": "600ML",
-      "qrContent": "esl.wdyc.cn",
-      "promoPrice": null
-    },
-    "vendorTaskId": 39138
-  }'
-```
+如果超过 `app.task-reconciliation.stale-after`，producer 会自动标记为 `TIMEOUT`，之后可以调用 retry。
 
-### 查询任务
+### 本地端口冲突
 
-```bash
-curl http://localhost:8080/api/tasks/3db4b81b-da87-4aa1-b8bb-ab2adf785558
-curl 'http://localhost:8080/api/tasks?status=QUEUED&messageType=TAG_UPDATE&page=0&size=20'
-```
+四仓联调推荐：
 
-### 失败重试
+- producer API：`18080`
+- producer MySQL：`3306`
+- consumer MySQL：`3307`
+- RabbitMQ：`5673` / `15673`
+- MQTT：`1883`
+- admin：`10880`
+- editor：`5173`
 
-只有 `FAILED` 或 `TIMEOUT` 状态任务可以重试。重试不会新建任务记录，只会重新投递原始统一任务消息。
+## 开发约定
 
-```bash
-curl -X POST http://localhost:8080/api/tasks/3db4b81b-da87-4aa1-b8bb-ab2adf785558/retry
-```
-
-## 幂等规则
-
-`taskUuid` 是唯一业务幂等键。
-
-- 首次提交：写入 `command_task`，投递 RabbitMQ。
-- 重复提交同一个 `taskUuid`：直接返回已有任务，不重复入库，不重复投递。
-- 投递成功：状态为 `QUEUED`。
-- 投递失败：状态为 `FAILED`，记录 `errorMessage`。
-- 失败重试：复用原任务 payload，成功后状态回到 `QUEUED`。
+- producer 只维护统一任务和状态闭环，不加入攀攀 MQTT payload 生成逻辑。
+- 新任务类型需要同时更新 DTO、`TaskMessageType`、测试和 consumer 协议转换。
+- RabbitMQ contract 变更必须同步更新 consumer README 和总产品文档。
+- 修改状态推进逻辑时必须补充回归测试，尤其是迟到事件、重复事件和终态保护。
