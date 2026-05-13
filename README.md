@@ -41,9 +41,18 @@
 
 ## 本地启动
 
+四仓联调优先复用 `esl-panpan-protocol-consumer` 的共享 RabbitMQ：
+
+```bash
+docker compose up -d mysql
+SERVER_PORT=18080 ./mvnw spring-boot:run
+```
+
+只单独运行 producer 仓库时，可以启动本仓库 RabbitMQ，并把应用指回 `5672`：
+
 ```bash
 docker compose up -d
-./mvnw spring-boot:run
+SPRING_RABBITMQ_PORT=5672 ./mvnw spring-boot:run
 ```
 
 如果本机没有 Maven，`./mvnw` 会下载项目本地 Maven 运行时。
@@ -57,8 +66,25 @@ SERVER_PORT=18080 ./mvnw spring-boot:run
 服务默认地址：
 
 - API: `http://localhost:8080`
-- RabbitMQ Management: `http://localhost:15672`，账号 `panpan`，密码 `panpan`
+- RabbitMQ Management: `http://localhost:15673`，账号 `panpan`，密码 `panpan`
 - MySQL: `localhost:3306/esl_panpan_task`，账号 `panpan`，密码 `panpan`
+
+四仓本地联调时 producer 和 protocol-consumer 必须连同一个 RabbitMQ。默认 AMQP 端口为 `5673`，与
+`esl-panpan-protocol-consumer` 的共享 RabbitMQ 对齐；如果只启动本仓库 `docker compose` 里的 RabbitMQ，
+请显式指定：
+
+```bash
+SPRING_RABBITMQ_PORT=5672 ./mvnw spring-boot:run
+```
+
+常用覆盖项：
+
+```bash
+SPRING_DATASOURCE_URL='jdbc:mysql://localhost:3306/esl_panpan_task?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai' \
+SPRING_RABBITMQ_PORT=5673 \
+SERVER_PORT=18080 \
+./mvnw spring-boot:run
+```
 
 ## 测试
 
@@ -162,7 +188,7 @@ curl 'http://localhost:8080/api/tasks?status=QUEUED&messageType=TAG_UPDATE&page=
 
 ### 失败重试
 
-只有 `FAILED` 状态任务可以重试。重试不会新建任务记录，只会重新投递原始统一任务消息。
+只有 `FAILED` 或 `TIMEOUT` 状态任务可以重试。重试不会新建任务记录，只会重新投递原始统一任务消息。
 
 ```bash
 curl -X POST http://localhost:8080/api/tasks/3db4b81b-da87-4aa1-b8bb-ab2adf785558/retry

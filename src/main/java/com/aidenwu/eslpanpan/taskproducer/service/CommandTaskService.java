@@ -13,11 +13,14 @@ import com.aidenwu.eslpanpan.taskproducer.status.TaskStatusEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +30,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class CommandTaskService {
 
     private static final String BRAND = "PANPAN";
+    private static final List<TaskStatus> RECONCILABLE_STATUSES = List.of(
+            TaskStatus.QUEUED,
+            TaskStatus.PUBLISHED,
+            TaskStatus.AP_ACKED
+    );
 
     private final CommandTaskRepository commandTaskRepository;
     private final CommandTaskPublisher commandTaskPublisher;
@@ -62,7 +70,7 @@ public class CommandTaskService {
     @Transactional
     public CommandTask retry(UUID taskUuid) {
         CommandTask task = getTask(taskUuid);
-        if (task.getStatus() != TaskStatus.FAILED) {
+        if (task.getStatus() != TaskStatus.FAILED && task.getStatus() != TaskStatus.TIMEOUT) {
             throw new InvalidTaskRetryStateException(taskUuid, task.getStatus());
         }
         task.markRetryAttempt();
@@ -89,6 +97,44 @@ public class CommandTaskService {
                     commandTaskEventRepository.save(CommandTaskEvent.from(event, from, task.getStatus(), applied));
                     return task;
                 });
+    }
+
+    @Transactional
+    public int markStaleTasksTimedOut(Instant cutoff, int batchSize) {
+        List<CommandTask> staleTasks = commandTaskRepository.findByStatusInAndUpdatedAtBeforeOrderByUpdatedAtAsc(
+                RECONCILABLE_STATUSES,
+                cutoff,
+                PageRequest.of(0, Math.max(1, batchSize))
+        );
+        Instant now = Instant.now();
+        staleTasks.forEach(task -> {
+            TaskStatus from = task.getStatus();
+            TaskStatusEvent event = new TaskStatusEvent(
+                    UUID.randomUUID(),
+                    task.getTaskUuid(),
+                    task.getMessageType(),
+                    TaskStatus.TIMEOUT,
+                    "PRODUCER_STALE_TIMEOUT",
+                    "task-producer-reconciler",
+                    now,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "Producer marked stale active task as timed out",
+                    "No terminal consumer status was observed before the producer reconciliation window"
+            );
+            boolean applied = task.applyExternalStatus(
+                    event.status(),
+                    event.occurredAt(),
+                    event.stage(),
+                    event.topic(),
+                    event.message(),
+                    event.errorMessage()
+            );
+            commandTaskEventRepository.save(CommandTaskEvent.from(event, from, task.getStatus(), applied));
+        });
+        return staleTasks.size();
     }
 
     private CommandTask createAndDispatch(TaskMessageType messageType, UUID taskUuid, Object request) {

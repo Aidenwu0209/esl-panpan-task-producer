@@ -3,6 +3,7 @@ package com.aidenwu.eslpanpan.taskproducer.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -19,6 +20,7 @@ import com.aidenwu.eslpanpan.taskproducer.repository.CommandTaskRepository;
 import com.aidenwu.eslpanpan.taskproducer.status.TaskStatusEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.AmqpException;
+import org.springframework.data.domain.Pageable;
 
 @ExtendWith(MockitoExtension.class)
 class CommandTaskServiceTest {
@@ -177,5 +180,78 @@ class CommandTaskServiceTest {
         ));
 
         assertThat(task.getStatus()).isEqualTo(TaskStatus.PUBLISHED);
+        assertThat(task.getLastStatusStage()).isEqualTo("MQTT_PUBLISHED");
+    }
+
+    @Test
+    void applyStatusEventDoesNotRegressVisibleStageWhenLateAckArrivesAfterReport() {
+        UUID taskUuid = UUID.randomUUID();
+        CommandTask task = new CommandTask(
+                taskUuid,
+                TaskMessageType.TAG_UPDATE,
+                "PANPAN",
+                "{\"taskUuid\":\"" + taskUuid + "\",\"messageType\":\"TAG_UPDATE\",\"brand\":\"PANPAN\"}"
+        );
+        task.markQueued();
+        when(commandTaskRepository.findByTaskUuid(taskUuid)).thenReturn(Optional.of(task));
+
+        commandTaskService.applyStatusEvent(new TaskStatusEvent(
+                UUID.randomUUID(),
+                taskUuid,
+                TaskMessageType.TAG_UPDATE,
+                TaskStatus.ESL_REPORTED,
+                "ESL_REPORTED",
+                "protocol-consumer",
+                Instant.parse("2026-05-13T06:00:10Z"),
+                "ESLAP00000008",
+                "6597069770841",
+                39138L,
+                "esl/ap/report/tag/ESLAP00000008",
+                null,
+                null
+        ));
+
+        commandTaskService.applyStatusEvent(new TaskStatusEvent(
+                UUID.randomUUID(),
+                taskUuid,
+                TaskMessageType.TAG_UPDATE,
+                TaskStatus.ESL_REPORTED,
+                "AP_ACK",
+                "protocol-consumer",
+                Instant.parse("2026-05-13T06:00:11Z"),
+                "ESLAP00000008",
+                "6597069770841",
+                39138L,
+                "esl/ap/ack/ESLAP00000008",
+                "Late AP ACK received",
+                null
+        ));
+
+        assertThat(task.getStatus()).isEqualTo(TaskStatus.ESL_REPORTED);
+        assertThat(task.getLastStatusStage()).isEqualTo("ESL_REPORTED");
+        assertThat(task.getLastStatusTopic()).isEqualTo("esl/ap/report/tag/ESLAP00000008");
+    }
+
+    @Test
+    void markStaleTasksTimedOutUsesProducerReconciliationStage() {
+        UUID taskUuid = UUID.randomUUID();
+        Instant cutoff = Instant.parse("2026-05-13T06:30:00Z");
+        CommandTask task = new CommandTask(
+                taskUuid,
+                TaskMessageType.TAG_UPDATE,
+                "PANPAN",
+                "{\"taskUuid\":\"" + taskUuid + "\",\"messageType\":\"TAG_UPDATE\",\"brand\":\"PANPAN\"}"
+        );
+        task.markQueued();
+        when(commandTaskRepository.findByStatusInAndUpdatedAtBeforeOrderByUpdatedAtAsc(any(), eq(cutoff), any(Pageable.class)))
+                .thenReturn(List.of(task));
+
+        int reconciled = commandTaskService.markStaleTasksTimedOut(cutoff, 200);
+
+        assertThat(reconciled).isEqualTo(1);
+        assertThat(task.getStatus()).isEqualTo(TaskStatus.TIMEOUT);
+        assertThat(task.getLastStatusStage()).isEqualTo("PRODUCER_STALE_TIMEOUT");
+        assertThat(task.getErrorMessage()).contains("No terminal consumer status");
+        verify(commandTaskEventRepository).save(any());
     }
 }

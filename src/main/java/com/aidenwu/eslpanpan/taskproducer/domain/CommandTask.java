@@ -146,14 +146,14 @@ public class CommandTask {
             String errorMessage
     ) {
         Instant eventTime = occurredAt == null ? Instant.now() : occurredAt;
+        if (nextStatus == null || progressRank(nextStatus, stage) < progressRank(this.status, this.lastStatusStage)) {
+            return false;
+        }
+
         this.lastStatusEventAt = eventTime;
         this.lastStatusStage = stage;
         this.lastStatusTopic = topic;
         this.lastStatusMessage = message;
-
-        if (nextStatus == null || statusRank(nextStatus) < statusRank(this.status)) {
-            return false;
-        }
 
         this.status = nextStatus;
         switch (nextStatus) {
@@ -191,6 +191,26 @@ public class CommandTask {
             }
         }
         return true;
+    }
+
+    private int progressRank(TaskStatus taskStatus, String stage) {
+        int stageRank = stageRank(stage);
+        return stageRank >= 0 ? stageRank : statusRank(taskStatus);
+    }
+
+    private int stageRank(String stage) {
+        if (stage == null || stage.isBlank()) {
+            return -1;
+        }
+        return switch (stage) {
+            case "CONSUMED", "QUEUED" -> 10;
+            case "MQTT_PUBLISHED", "PUBLISHED" -> 20;
+            case "AP_ACK", "AP_ACKED" -> 30;
+            case "ESL_REPORTED" -> 40;
+            case "FAILED" -> 90;
+            case "TIMEOUT", "PRODUCER_STALE_TIMEOUT" -> 100;
+            default -> -1;
+        };
     }
 
     private int statusRank(TaskStatus taskStatus) {

@@ -7,9 +7,9 @@ spring:
   jackson:
     default-property-inclusion: non_null
   datasource:
-    url: jdbc:mysql://localhost:3306/esl_panpan_task?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
-    username: panpan
-    password: panpan
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/esl_panpan_task?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
+    username: ${SPRING_DATASOURCE_USERNAME:panpan}
+    password: ${SPRING_DATASOURCE_PASSWORD:panpan}
     driver-class-name: com.mysql.cj.jdbc.Driver
   flyway:
     enabled: true
@@ -24,10 +24,10 @@ spring:
         jdbc:
           time_zone: UTC
   rabbitmq:
-    host: localhost
-    port: 5672
-    username: panpan
-    password: panpan
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5673}
+    username: ${SPRING_RABBITMQ_USERNAME:panpan}
+    password: ${SPRING_RABBITMQ_PASSWORD:panpan}
 
 app:
   rabbit:
@@ -39,6 +39,11 @@ app:
     task-status-routing-key: panpan.task.status
     dead-exchange: esl.dead.exchange
     dead-queue: panpan.dead.queue
+  task-reconciliation:
+    enabled: true
+    stale-after: PT30M
+    scan-interval: 60000
+    batch-size: 200
 
 logging:
   level:
